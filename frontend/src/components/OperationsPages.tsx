@@ -13,15 +13,20 @@ import {
 
 export function DiscoveryPage({
   sources,
+  onSourcesChanged,
+  onNavigate,
   onNotify,
 }: {
   sources: JobSourceItem[];
+  onSourcesChanged?: () => Promise<void>;
+  onNavigate?: (page: string) => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }) {
   const [history, setHistory] = useState<DiscoveryHistoryItem[]>([]);
   const [selectedSource, setSelectedSource] = useState('');
   const [runMatching, setRunMatching] = useState(true);
   const [running, setRunning] = useState(false);
+  const [seeding, setSeeding] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -53,11 +58,34 @@ export function DiscoveryPage({
     }
   }
 
+  async function handleLoadDefaultSources() {
+    setSeeding(true);
+    try {
+      const res = await api.seedDefaultSources();
+      onNotify(res.created > 0 ? `Added ${res.created} default public source(s)` : 'Default public sources are already configured');
+      if (onSourcesChanged) await onSourcesChanged();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to load default public sources', true);
+    } finally {
+      setSeeding(false);
+    }
+  }
+
   return (
     <div className="stack-lg">
       {sources.length === 0 && (
-        <div className="alert alert-warning">
-          <span>No job sources configured yet. Go to <strong>Job Source Management</strong> to add a source or load default public sources.</span>
+        <div className="alert alert-warning" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <span>No job sources configured yet. Load default public sources or add custom sources to start discovering jobs.</span>
+          <div className="actions-cell">
+            <button type="button" className="btn btn-primary btn-sm" disabled={seeding} onClick={() => void handleLoadDefaultSources()}>
+              {seeding ? 'Loading...' : 'Load Public Sources'}
+            </button>
+            {onNavigate && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('sources')}>
+                Job Source Management
+              </button>
+            )}
+          </div>
         </div>
       )}
       <section className="card">

@@ -274,7 +274,14 @@ function App() {
 
         <main className="content-area">
           {page === 'overview' && <OverviewPage key={`ov-${refreshTick}`} onNavigate={navigateTo} onNotify={notify} />}
-          {page === 'discovery' && <DiscoveryPage sources={sources} onNotify={notify} />}
+          {page === 'discovery' && (
+            <DiscoveryPage
+              sources={sources}
+              onSourcesChanged={loadSources}
+              onNavigate={navigateTo}
+              onNotify={notify}
+            />
+          )}
           {page === 'all-opportunities' && (
             <OpportunitiesView
               key={`all-${searchSeed}`}
