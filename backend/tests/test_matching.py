@@ -171,3 +171,63 @@ def test_gemini_aq_key_falls_back_to_vertex_express(monkeypatch):
     assert out == {"job_category": "IT"}
     assert len(called_urls) == 2
     assert "aiplatform.googleapis.com" in called_urls[1]
+
+
+def test_kenya_ict_and_it_strict_eligibility(tmp_path):
+    engine = make_db(tmp_path)
+    with Session(engine) as db:
+        source = JobSource(name="GlobalAndLocal", base_url="https://jobs.ke.test", connector_type="rss")
+        db.add(source)
+        db.flush()
+        user = setup_user(db)
+        settings_row = db.scalar(select(UserSettings).where(UserSettings.user_id == user.id))
+        settings_row.preferred_locations = "Kenya, Nairobi"
+        settings_row.career_preferences = "ICT, IT, Software Development, Networking"
+        settings_row.opportunity_types = "IT, Software development, Networking"
+        db.commit()
+
+        # 1. US-only remote Python job must be ineligible for Kenya-only preference
+        us_job = opportunity(
+            db,
+            source,
+            external_id="us-1",
+            dedupe_hash="us-1",
+            title="Python Software Engineer",
+            location="USA Only",
+            remote_only=True,
+            description="Python SQL backend",
+        )
+        us_res = match_opportunity(db, user, us_job)
+        assert us_res["eligibility_assessment"]["eligible"] is False
+        assert us_res["match_score"] == 0
+
+        # 2. Non-ICT job in Nairobi must be ineligible when targeting ICT & IT
+        hr_job = opportunity(
+            db,
+            source,
+            external_id="hr-1",
+            dedupe_hash="hr-1",
+            title="Human Resources Manager",
+            location="Nairobi, Kenya",
+            remote_only=False,
+            description="Manage employee relations and payroll",
+        )
+        hr_res = match_opportunity(db, user, hr_job)
+        assert hr_res["job_category"] == "General"
+        assert hr_res["eligibility_assessment"]["eligible"] is False
+        assert hr_res["match_score"] == 0
+
+        # 3. ICT/IT job in Kenya passes eligibility and scores high
+        ke_it_job = opportunity(
+            db,
+            source,
+            external_id="ke-it-1",
+            dedupe_hash="ke-it-1",
+            title="ICT Officer & Systems Administrator",
+            location="Nairobi, Kenya",
+            remote_only=False,
+            description="Manage Linux servers, Python automation, and SQL databases",
+        )
+        ke_res = match_opportunity(db, user, ke_it_job)
+        assert ke_res["eligibility_assessment"]["eligible"] is True
+        assert ke_res["match_score"] >= 85

@@ -16,6 +16,7 @@ from app.models.models import (
     JobMatch,
     JobSource,
     Opportunity,
+    SavedSearch,
     User,
     UserSettings,
 )
@@ -265,3 +266,58 @@ def update_ai_config(
         setattr(row, field, value)
     db.commit()
     return get_ai_config(user, db)
+
+
+@router.post("/presets/kenya-ict")
+def apply_kenya_ict_preset(
+    user: User = Depends(get_current_user),
+    _csrf=Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from app.services.ai.matching import match_opportunity
+    from app.services.application.engine import prepare_matched_applications
+
+    row = db.scalar(select(UserSettings).where(UserSettings.user_id == user.id))
+    if row is None:
+        row = UserSettings(user_id=user.id)
+        db.add(row)
+    row.preferred_locations = "Kenya, Nairobi"
+    row.remote_only = False
+    row.opportunity_types = (
+        "IT, Software development, Web development, Cybersecurity, Networking, "
+        "Technical support, Artificial intelligence, Machine learning, Data analysis, Internships"
+    )
+    row.career_preferences = (
+        "ICT, IT, Software Development, Web Development, Cybersecurity, Networking, "
+        "Technical Support, Systems Administration, Cloud, DevOps, Data"
+    )
+    if not row.work_authorization:
+        row.work_authorization = "Authorized to work in Kenya"
+
+    existing_search = db.scalar(
+        select(SavedSearch).where(SavedSearch.user_id == user.id, SavedSearch.name == "Kenya ICT & IT")
+    )
+    if existing_search is None:
+        db.add(
+            SavedSearch(
+                user_id=user.id,
+                name="Kenya ICT & IT",
+                query="ICT IT software network support",
+                filters=json.dumps({"location": "Kenya", "remote_only": False}),
+                is_active=True,
+            )
+        )
+    else:
+        existing_search.is_active = True
+    db.commit()
+
+    rescored = 0
+    for opp in db.scalars(select(Opportunity).where(Opportunity.expired_at.is_(None))):
+        match_opportunity(db, user, opp)
+        rescored += 1
+    prep = prepare_matched_applications(db, user=user)
+    return {
+        "config": get_ai_config(user, db),
+        "rescored": rescored,
+        "prepared": prep["prepared"],
+    }

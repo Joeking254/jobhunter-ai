@@ -17,18 +17,52 @@ class AIProvider(ABC):
 
 class RuleBasedProvider(AIProvider):
     name = "rules"
-    skill_terms = ("python", "javascript", "typescript", "react", "sql", "aws", "docker", "kubernetes", "linux", "cybersecurity", "machine learning", "llm", "data analysis", "figma", "customer service", "excel")
+    skill_terms = (
+        "python", "javascript", "typescript", "react", "sql", "aws", "azure", "gcp",
+        "docker", "kubernetes", "linux", "cybersecurity", "machine learning", "llm",
+        "data analysis", "networking", "cisco", "active directory", "helpdesk",
+        "it support", "sysadmin", "devops", "php", "java", "node", "postgresql",
+        "mysql", "figma", "customer service", "excel",
+    )
 
     def analyze_job(self, job: dict[str, Any]) -> dict[str, Any]:
         text = " ".join(str(job.get(key) or "") for key in ("title", "description", "experience_requirements")).lower()
         required = [term for term in self.skill_terms if term in text]
         categories = []
-        category_map = {"software": "Software development", "web": "Web development", "cyber": "Cybersecurity", "machine learning": "Machine learning", "llm": "LLM evaluation", "data entry": "Data entry", "design": "Graphic design", "marketing": "Digital marketing", "support": "Technical support", "intern": "Internships", "research": "Research"}
+        category_map = {
+            "software": "Software development",
+            "developer": "Software development",
+            "programmer": "Software development",
+            "backend": "Software development",
+            "frontend": "Web development",
+            "full stack": "Web development",
+            "web": "Web development",
+            "cyber": "Cybersecurity",
+            "infosec": "Cybersecurity",
+            "network": "Networking",
+            "sysadmin": "IT",
+            "system admin": "IT",
+            "devops": "IT",
+            "cloud": "IT",
+            "ict": "IT",
+            "information technology": "IT",
+            "helpdesk": "Technical support",
+            "it support": "Technical support",
+            "machine learning": "Machine learning",
+            "llm": "LLM evaluation",
+            "data analysis": "Data analysis",
+            "data entry": "Data entry",
+            "design": "Graphic design",
+            "marketing": "Digital marketing",
+            "support": "Technical support",
+            "intern": "Internships",
+            "research": "Research",
+        }
         for term, category in category_map.items():
             if term in text:
                 categories.append(category)
         if not categories:
-            categories = ["IT"]
+            categories = ["IT"] if required else ["General"]
         import re
         experience = re.search(r"(\d+)\+?\s+years?", text)
         restrictions = []

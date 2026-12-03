@@ -358,6 +358,24 @@ export function AIConfigPage({ onNotify }: { onNotify: (msg: string, isError?: b
     }
   }
 
+  async function handleKenyaIctPreset() {
+    setRunning(true);
+    try {
+      const res = await api.applyKenyaIctPreset();
+      setConfig(res.config);
+      setWorkAuth(res.config.preferences.work_authorization || '');
+      setLocations(res.config.preferences.preferred_locations || '');
+      setRemoteOnly(res.config.preferences.remote_only);
+      setOppTypes(res.config.preferences.opportunity_types || '');
+      setCareerPrefs(res.config.preferences.career_preferences || '');
+      onNotify(`Applied Kenya ICT & IT Only (${res.rescored} rescored, ${res.prepared} prepared)`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to apply preset', true);
+    } finally {
+      setRunning(false);
+    }
+  }
+
   if (!config) return <div className="card empty-state">Loading AI configuration...</div>;
 
   return (
@@ -492,7 +510,12 @@ export function AIConfigPage({ onNotify }: { onNotify: (msg: string, isError?: b
       </div>
 
       <section className="card">
-        <h3>Candidate Matching &amp; Eligibility Rules</h3>
+        <div className="card-header">
+          <h3>Candidate Matching &amp; Eligibility Rules</h3>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={running} onClick={() => void handleKenyaIctPreset()}>
+            Set Kenya ICT &amp; IT Only
+          </button>
+        </div>
         <form onSubmit={handleSave} className="stack">
           <div className="grid-2">
             <label className="field"><span>Work Authorization</span><input value={workAuth} onChange={(e) => setWorkAuth(e.target.value)} placeholder="e.g. Authorized in Kenya / Remote" /></label>

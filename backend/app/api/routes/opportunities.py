@@ -80,6 +80,7 @@ def list_opportunities(
     source_id: str | None = Query(default=None),
     category: str | None = Query(default=None),
     recommended_only: bool = Query(default=False),
+    eligible_only: bool = Query(default=False),
     min_score: int | None = Query(default=None, ge=0, le=100),
     application_status: str | None = Query(default=None),
     active_only: bool = Query(default=False),
@@ -139,6 +140,8 @@ def list_opportunities(
             if dl < now:
                 continue
         if recommended_only and not (match and match.eligible and match.score >= approval_threshold):
+            continue
+        if eligible_only and not (match and match.eligible):
             continue
         if min_score is not None and (match is None or match.score < min_score):
             continue

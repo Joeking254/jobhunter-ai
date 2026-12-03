@@ -71,6 +71,18 @@ export function DiscoveryPage({
     }
   }
 
+  async function handleApplyKenyaIctPreset() {
+    setSeeding(true);
+    try {
+      const res = await api.applyKenyaIctPreset();
+      onNotify(`Kenya ICT & IT filter applied (${res.rescored} rescored, ${res.prepared} prepared)`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to apply Kenya ICT & IT filter', true);
+    } finally {
+      setSeeding(false);
+    }
+  }
+
   return (
     <div className="stack-lg">
       {sources.length === 0 && (
@@ -79,6 +91,9 @@ export function DiscoveryPage({
           <div className="actions-cell">
             <button type="button" className="btn btn-primary btn-sm" disabled={seeding} onClick={() => void handleLoadDefaultSources()}>
               {seeding ? 'Loading...' : 'Load Public Sources'}
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={seeding} onClick={() => void handleApplyKenyaIctPreset()}>
+              Kenya ICT &amp; IT Only
             </button>
             {onNavigate && (
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('sources')}>
@@ -89,8 +104,15 @@ export function DiscoveryPage({
         </div>
       )}
       <section className="card">
-        <h3>Run Opportunity Discovery</h3>
-        <p className="muted">Fetch openings from authorized job sources and optionally score matches against your career profile.</p>
+        <div className="card-header">
+          <div>
+            <h3>Run Opportunity Discovery</h3>
+            <p className="muted">Fetch openings from authorized job sources and optionally score matches against your career profile.</p>
+          </div>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={seeding} onClick={() => void handleApplyKenyaIctPreset()}>
+            Kenya ICT &amp; IT Only
+          </button>
+        </div>
         <form onSubmit={handleDiscover} className="inline-form">
           <select aria-label="Select job source" value={selectedSource} onChange={(e) => setSelectedSource(e.target.value)}>
             <option value="">All active sources</option>

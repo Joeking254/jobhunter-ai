@@ -350,6 +350,8 @@ export const api = {
   getAIConfig: () => apiRequest<AIConfigData>('/dashboard/ai-config'),
   updateAIConfig: (payload: Partial<AIConfigData['preferences']>) =>
     apiRequest<AIConfigData>('/dashboard/ai-config', { method: 'PUT', body: JSON.stringify(payload) }),
+  applyKenyaIctPreset: () =>
+    apiRequest<{ config: AIConfigData; rescored: number; prepared: number }>('/dashboard/presets/kenya-ict', { method: 'POST' }),
 
   listOpportunities: (params: URLSearchParams) => apiRequest<OpportunitiesResponse>(`/opportunities?${params.toString()}`),
   triggerDiscovery: (source_id?: string | null, run_matching = true) =>

@@ -24,6 +24,7 @@ export function OpportunitiesView({
   const [q, setQ] = useState(initialQuery);
   const [location, setLocation] = useState('');
   const [remoteOnly, setRemoteOnly] = useState(false);
+  const [eligibleOnly, setEligibleOnly] = useState(false);
   const [sourceId, setSourceId] = useState('');
   const [applicationStatus, setApplicationStatus] = useState('');
   const [minScore, setMinScore] = useState(recommendedOnly ? '65' : '');
@@ -45,6 +46,7 @@ export function OpportunitiesView({
       if (q.trim()) params.set('q', q.trim());
       if (location.trim()) params.set('location', location.trim());
       if (remoteOnly) params.set('remote_only', 'true');
+      if (eligibleOnly) params.set('eligible_only', 'true');
       if (sourceId) params.set('source_id', sourceId);
       if (applicationStatus) params.set('application_status', applicationStatus);
       if (recommendedOnly) params.set('recommended_only', 'true');
@@ -59,7 +61,7 @@ export function OpportunitiesView({
     } finally {
       setLoading(false);
     }
-  }, [q, location, remoteOnly, sourceId, applicationStatus, recommendedOnly, minScore, sortBy, sortDir, page, onNotify]);
+  }, [q, location, remoteOnly, eligibleOnly, sourceId, applicationStatus, recommendedOnly, minScore, sortBy, sortDir, page, onNotify]);
 
   useEffect(() => {
     void load();
@@ -197,17 +199,30 @@ export function OpportunitiesView({
           </label>
         </div>
         <div className="filter-footer">
-          <label className="checkbox-inline">
-            <input
-              type="checkbox"
-              checked={remoteOnly}
-              onChange={(e) => {
-                setPage(1);
-                setRemoteOnly(e.target.checked);
-              }}
-            />
-            <span>Remote only</span>
-          </label>
+          <div className="actions-cell">
+            <label className="checkbox-inline">
+              <input
+                type="checkbox"
+                checked={remoteOnly}
+                onChange={(e) => {
+                  setPage(1);
+                  setRemoteOnly(e.target.checked);
+                }}
+              />
+              <span>Remote only</span>
+            </label>
+            <label className="checkbox-inline">
+              <input
+                type="checkbox"
+                checked={eligibleOnly}
+                onChange={(e) => {
+                  setPage(1);
+                  setEligibleOnly(e.target.checked);
+                }}
+              />
+              <span>Eligible matches only</span>
+            </label>
+          </div>
           <span className="muted small">
             <Filter size={13} /> {data ? `${data.total} opportunities` : 'Loading...'}
           </span>
