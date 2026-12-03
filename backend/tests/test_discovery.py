@@ -66,3 +66,40 @@ def test_runner_deduplicates_and_records_history(tmp_path, monkeypatch):
         assert second.created_count == 0
         assert db.scalar(select(func.count(Opportunity.id))) == 1
         assert db.scalar(select(func.count(SourceExecutionHistory.id))) == 2
+
+
+def test_source_url_slug_normalization_and_seed_defaults_api(client):
+    from datetime import timezone
+    from app.services.discovery.connectors import _date
+
+    lever = LeverConnector(
+        {"site": "https://jobs.lever.co/example-co", "company": "Example"},
+        client_for([{"id": "l2", "text": "Engineer", "createdAt": 1700000000000, "categories": {"location": "Remote"}, "hostedUrl": "https://jobs.lever.co/example-co/l2", "descriptionPlain": "Python"}]),
+    )
+    items = lever.fetch(DiscoveryQuery())
+    assert len(items) == 1
+    assert items[0].posted_at is not None and items[0].posted_at.tzinfo == timezone.utc
+
+    reg = client.post("/api/auth/register", json={"email": "src@example.com", "password": "StrongPassword1", "first_name": "Ada", "last_name": "Lovelace"})
+    assert reg.status_code == 201
+    headers = {"X-CSRF-Token": reg.cookies["jobhunter_csrf"]}
+
+    seeded = client.post("/api/sources/seed-defaults", headers=headers)
+    assert seeded.status_code == 200
+    assert seeded.json()["created"] >= 1
+    sources = seeded.json()["sources"]
+    assert any(s["connector_type"] == "remotive" for s in sources)
+
+    # Idempotent re-seed
+    seeded_again = client.post("/api/sources/seed-defaults", headers=headers)
+    assert seeded_again.status_code == 200
+    assert seeded_again.json()["created"] == 0
+
+    src_id = sources[0]["id"]
+    toggled = client.post(f"/api/sources/{src_id}/toggle-automation", headers=headers)
+    assert toggled.status_code == 200
+    assert toggled.json()["automation_permitted"] is True
+
+    deleted = client.delete(f"/api/sources/{src_id}", headers=headers)
+    assert deleted.status_code == 200
+    assert deleted.json()["status"] == "deleted"

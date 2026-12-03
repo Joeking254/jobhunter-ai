@@ -484,6 +484,103 @@ def count_application_statuses(db: Session, user_id: str) -> dict[str, int]:
     }
 
 
+def prepare_matched_applications(db: Session, user: User | None = None) -> dict[str, int]:
+    """Autonomously generate documents and prepare applications for eligible matches."""
+    from app.services.generation.service import generate_documents
+
+    if user is None:
+        cfg = db.scalar(select(BotConfig).where(BotConfig.scope_key == "global"))
+        if cfg and cfg.bot_paused:
+            return {"prepared": 0, "ready_to_submit": 0, "pending_approval": 0}
+
+    _strong_threshold, approval_threshold = effective_match_thresholds(db)
+    target_users = [user] if user is not None else list(db.scalars(select(User).where(User.is_active.is_(True))))
+    prepared = 0
+    ready_to_submit = 0
+    pending_approval = 0
+
+    for candidate in target_users:
+        if is_shutting_down():
+            break
+        matches = list(
+            db.scalars(
+                select(JobMatch)
+                .join(Opportunity, Opportunity.id == JobMatch.opportunity_id)
+                .where(
+                    JobMatch.user_id == candidate.id,
+                    JobMatch.eligible.is_(True),
+                    JobMatch.score >= approval_threshold,
+                    Opportunity.expired_at.is_(None),
+                )
+                .order_by(JobMatch.score.desc())
+            )
+        )
+        for match in matches:
+            if is_shutting_down():
+                break
+            existing_app = db.scalar(
+                select(Application).where(
+                    Application.user_id == candidate.id,
+                    Application.opportunity_id == match.opportunity_id,
+                )
+            )
+            if existing_app is not None and existing_app.status not in {"discovered", "matched"}:
+                continue
+            opportunity = db.get(Opportunity, match.opportunity_id)
+            if opportunity is None or opportunity.expired_at is not None:
+                continue
+            _, cv_doc = _latest_generated_doc(db, candidate.id, opportunity.id, "cv")
+            _, cover_doc = _latest_generated_doc(db, candidate.id, opportunity.id, "cover_letter")
+            if cv_doc is None or cover_doc is None:
+                generate_documents(db, candidate, opportunity, questions=[], formats=["pdf"])
+            application = prepare_application(db, candidate, opportunity)
+            prepared += 1
+            if application.status == "ready_to_submit":
+                ready_to_submit += 1
+            elif application.status == "pending_approval":
+                pending_approval += 1
+
+    return {
+        "prepared": prepared,
+        "ready_to_submit": ready_to_submit,
+        "pending_approval": pending_approval,
+    }
+
+
+def mark_application_submitted_manually(
+    db: Session,
+    application: Application,
+    confirmation_reference: str | None = None,
+) -> Application:
+    ts = now()
+    application.status = "submitted"
+    application.submitted_at = ts
+    application.applied_at = application.applied_at or ts
+    application.requires_manual_intervention = False
+    application.last_error = None
+    if confirmation_reference:
+        application.confirmation_reference = confirmation_reference.strip()[:255]
+    req = db.scalar(
+        select(ApprovalRequest).where(
+            ApprovalRequest.application_id == application.id,
+            ApprovalRequest.status == "pending",
+        )
+    )
+    if req is not None:
+        req.status = "approved"
+        req.reviewed_by = application.user_id
+        req.reviewed_at = ts
+    _record_audit(
+        db,
+        application.user_id,
+        "application_marked_submitted",
+        application.id,
+        {"confirmation_reference": application.confirmation_reference},
+    )
+    db.commit()
+    return application
+
+
 def run_automatic_submissions(db: Session, adapter_factory: Callable[[str], BrowserAdapter]) -> list[Application]:
     cfg = db.scalar(select(BotConfig).where(BotConfig.scope_key == "global"))
     if cfg and (cfg.bot_paused or cfg.auto_apply_paused):
@@ -493,13 +590,35 @@ def run_automatic_submissions(db: Session, adapter_factory: Callable[[str], Brow
     for application in ready_apps:
         if is_shutting_down():
             break
-        adapter = adapter_factory(application.user_id)
+        adapter = None
+        try:
+            adapter = adapter_factory(application.user_id)
+        except Exception as exc:
+            application.status = "confirmation_pending"
+            application.requires_manual_intervention = True
+            application.last_error = (
+                f"Browser automation unavailable ({exc}). Open the job URL and mark submitted manually."
+            )[:2000]
+            _record_audit(
+                db,
+                application.user_id,
+                "application_browser_unavailable",
+                application.id,
+                {"error": str(exc)},
+            )
+            db.commit()
+            user = db.get(User, application.user_id)
+            opportunity = db.get(Opportunity, application.opportunity_id)
+            if user is not None:
+                notify_application_outcome(db, user, application, opportunity)
+            processed.append(application)
+            continue
         try:
             processed.append(submit_application(db, application, adapter))
         except RuntimeError:
             # Duplicate/locked submission skipped safely
             continue
         finally:
-            if hasattr(adapter, "close"):
+            if adapter is not None and hasattr(adapter, "close"):
                 adapter.close()
     return processed

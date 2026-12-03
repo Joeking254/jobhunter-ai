@@ -1,6 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import urlparse
 
 import feedparser
 from bs4 import BeautifulSoup
@@ -9,8 +10,16 @@ from app.services.discovery.base import BaseConnector, DiscoveryQuery, Normalize
 
 
 def _date(value: Any) -> datetime | None:
-    if not value:
+    if value is None or value == "":
         return None
+    if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
+        numeric = float(value)
+        if numeric > 1e12:
+            numeric /= 1000.0
+        try:
+            return datetime.fromtimestamp(numeric, tz=timezone.utc)
+        except (OSError, OverflowError, ValueError):
+            return None
     try:
         return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
@@ -18,6 +27,20 @@ def _date(value: Any) -> datetime | None:
             return parsedate_to_datetime(str(value))
         except (TypeError, ValueError):
             return None
+
+
+def _extract_slug(value: str) -> str:
+    raw = (value or "").strip()
+    if "://" in raw:
+        path_parts = [part for part in urlparse(raw).path.split("/") if part]
+        # Handle boards-api.greenhouse.io/v1/boards/<token>/jobs or boards.greenhouse.io/<token>
+        if "boards" in path_parts:
+            idx = path_parts.index("boards")
+            if idx + 1 < len(path_parts):
+                return path_parts[idx + 1]
+        if path_parts:
+            return path_parts[0]
+    return raw.strip("/")
 
 
 def _remote(location: str | None, description: str | None) -> bool:
@@ -30,7 +53,7 @@ class GreenhouseConnector(BaseConnector):
     connector_type = "greenhouse"
 
     def fetch(self, query: DiscoveryQuery) -> list[NormalizedOpportunity]:
-        token = self.config["board_token"]
+        token = _extract_slug(self.config["board_token"])
         data = self._get_json(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs", {"content": "true"})
         results = []
         for raw in data.get("jobs", []):
@@ -46,7 +69,7 @@ class LeverConnector(BaseConnector):
     connector_type = "lever"
 
     def fetch(self, query: DiscoveryQuery) -> list[NormalizedOpportunity]:
-        site = self.config["site"]
+        site = _extract_slug(self.config["site"])
         data = self._get_json(f"https://api.lever.co/v0/postings/{site}", {"mode": "json"})
         results = []
         for raw in data:
@@ -64,7 +87,10 @@ class RemotiveConnector(BaseConnector):
     connector_type = "remotive"
 
     def fetch(self, query: DiscoveryQuery) -> list[NormalizedOpportunity]:
-        data = self._get_json("https://remotive.com/api/remote-jobs", {"search": " ".join(query.keywords), "limit": query.page_size, "page": query.page})
+        params: dict[str, Any] = {"limit": query.page_size}
+        if query.keywords:
+            params["search"] = " ".join(query.keywords)
+        data = self._get_json("https://remotive.com/api/remote-jobs", params)
         results = []
         for raw in data.get("jobs", []):
             location = raw.get("candidate_required_location")

@@ -8,7 +8,6 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db, require_csrf
-from app.core.config import settings
 from app.models.models import (
     Application,
     JobMatch,
@@ -18,7 +17,9 @@ from app.models.models import (
     User,
 )
 from app.services.ai.matching import match_opportunity
+from app.services.application.engine import prepare_matched_applications
 from app.services.discovery.runner import run_all_sources, run_source
+from app.worker.control import effective_match_thresholds
 
 router = APIRouter(prefix="/opportunities", tags=["opportunities"])
 
@@ -126,6 +127,7 @@ def list_opportunities(
     if cat_clean:
         opp_stmt = opp_stmt.where(Opportunity.categories.ilike(f"%{cat_clean}%"))
 
+    _strong_threshold, approval_threshold = effective_match_thresholds(db)
     for opp in db.scalars(opp_stmt):
         match = matches.get(opp.id)
         app = apps.get(opp.id)
@@ -136,7 +138,7 @@ def list_opportunities(
             dl = opp.deadline.astimezone(timezone.utc) if opp.deadline.tzinfo else opp.deadline.replace(tzinfo=timezone.utc)
             if dl < now:
                 continue
-        if recommended_only and not (match and match.eligible and match.score >= settings.match_approval_threshold):
+        if recommended_only and not (match and match.eligible and match.score >= approval_threshold):
             continue
         if min_score is not None and (match is None or match.score < min_score):
             continue
@@ -175,10 +177,16 @@ def list_opportunities(
 @router.post("/discover")
 def trigger_discovery(
     payload: DiscoverRequest,
+    async_mode: bool = Query(default=False),
     user: User = Depends(get_current_user),
     _csrf=Depends(require_csrf),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    if async_mode and not payload.source_id:
+        from app.worker.tasks import discover_opportunities
+        task = discover_opportunities.delay(manual=True)
+        return {"queued": True, "task_id": task.id, "runs": 0, "fetched": 0, "created": 0, "updated": 0, "matched": 0, "prepared": 0}
+
     if payload.source_id:
         source = db.get(JobSource, payload.source_id)
         if source is None:
@@ -188,17 +196,30 @@ def trigger_discovery(
         histories = run_all_sources(db)
 
     matched = 0
+    prepared = 0
     if payload.run_matching:
         for opp in db.scalars(select(Opportunity).where(Opportunity.expired_at.is_(None))):
             match_opportunity(db, user, opp)
             matched += 1
+        prep = prepare_matched_applications(db, user=user)
+        prepared = prep["prepared"]
+
+    failed_sources = [h.error_message for h in histories if h.status == "failed" and h.error_message]
+    warning = None
+    if len(histories) == 0:
+        warning = "No active job sources configured. Add or enable a source in Job Source Management."
+    elif failed_sources:
+        warning = f"Some sources failed: {failed_sources[0]}"
 
     return {
+        "queued": False,
         "runs": len(histories),
         "fetched": sum(h.fetched_count for h in histories),
         "created": sum(h.created_count for h in histories),
         "updated": sum(h.updated_count for h in histories),
         "matched": matched,
+        "prepared": prepared,
+        "warning": warning,
     }
 
 

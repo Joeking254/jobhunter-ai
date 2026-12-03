@@ -47,7 +47,14 @@ def match_opportunity(db: Session, user: User, opportunity: Opportunity) -> dict
     bot_cfg = db.scalar(select(BotConfig).where(BotConfig.scope_key == "global"))
     strong_threshold = bot_cfg.match_strong_threshold if bot_cfg else settings.match_strong_threshold
     approval_threshold = bot_cfg.match_approval_threshold if bot_cfg else settings.match_approval_threshold
-    expired = bool(opportunity.expired_at or (opportunity.deadline and opportunity.deadline.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc)))
+    deadline_utc = (
+        opportunity.deadline.astimezone(timezone.utc)
+        if opportunity.deadline and opportunity.deadline.tzinfo
+        else opportunity.deadline.replace(tzinfo=timezone.utc)
+        if opportunity.deadline
+        else None
+    )
+    expired = bool(opportunity.expired_at or (deadline_utc and deadline_utc < datetime.now(timezone.utc)))
     eligible = authorization_score == 100 and not expired and (not settings_row or not settings_row.remote_only or opportunity.remote_only)
     score = weighted if eligible else 0
     label = "Strong match" if score >= strong_threshold else "Approval required" if score >= approval_threshold else "Not recommended"

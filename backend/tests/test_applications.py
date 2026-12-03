@@ -35,6 +35,7 @@ from app.services.application.engine import (
     classify_decision,
     count_application_statuses,
     prepare_application,
+    prepare_matched_applications,
     run_automatic_submissions,
     submit_application,
 )
@@ -500,3 +501,63 @@ def test_approval_queue_preview_edit_approve_reject_and_counts_api(client, tmp_p
     assert client.post(f"/api/applications/{app_id}/approve", headers=headers).json()["status"] == "approved"
     assert client.post(f"/api/applications/{app_id}/reject", headers=headers, json={"reason": "Decided to wait"}).json()["status"] == "rejected"
     assert client.post(f"/api/applications/{app_id}/withdraw", headers=headers).json()["status"] == "withdrawn"
+
+
+def test_autonomous_preparation_and_missing_browser_fallback_api(client, tmp_path, monkeypatch):
+    reg = client.post("/api/auth/register", json={"email": "auto@example.com", "password": "StrongPassword1", "first_name": "Ada", "last_name": "Lovelace"})
+    assert reg.status_code == 201
+    headers = {"X-CSRF-Token": reg.cookies["jobhunter_csrf"]}
+
+    assert client.put("/api/profile", headers=headers, json={"city": "Nairobi", "professional_summary": "Verified engineer"}).status_code == 200
+    assert client.post("/api/profile/skills", headers=headers, json={"name": "Python", "category": "programming", "years_experience": 5}).status_code == 201
+
+    from app.db.session import get_db
+    from app.main import app as fastapi_app
+
+    db_gen = fastapi_app.dependency_overrides[get_db]()
+    db = next(db_gen)
+    try:
+        user = db.scalar(select(User).where(User.email == "auto@example.com"))
+        source = JobSource(name="AutoBoard", base_url="https://autoboard.example", connector_type="rss", config_json=json.dumps({"automation_permitted": True}))
+        db.add(source)
+        db.flush()
+        opp_strong = Opportunity(source_id=source.id, external_id="a-1", dedupe_hash="a-1", title="Python Engineer", company="AutoCo", url="https://autoboard.example/1", description="Python API")
+        opp_mid = Opportunity(source_id=source.id, external_id="a-2", dedupe_hash="a-2", title="Backend Dev", company="MidCo", url="https://autoboard.example/2", description="Backend")
+        db.add_all([opp_strong, opp_mid])
+        db.flush()
+        db.add_all([
+            JobMatch(user_id=user.id, opportunity_id=opp_strong.id, score=90, eligible=True, explanation="Strong", analysis_json="{}"),
+            JobMatch(user_id=user.id, opportunity_id=opp_mid.id, score=72, eligible=True, explanation="Mid", analysis_json="{}"),
+        ])
+        db.commit()
+
+        prep_summary = prepare_matched_applications(db, user=user)
+        assert prep_summary["prepared"] == 2
+        assert prep_summary["ready_to_submit"] == 1
+        assert prep_summary["pending_approval"] == 1
+
+        # Simulate missing Playwright browser binary during automatic submission
+        def broken_factory(_uid):
+            raise RuntimeError("Executable doesn't exist at /ms-playwright/chromium")
+
+        processed = run_automatic_submissions(db, broken_factory)
+        assert len(processed) == 1
+        assert processed[0].status == "confirmation_pending"
+        assert processed[0].requires_manual_intervention is True
+        app_id = processed[0].id
+    finally:
+        db_gen.close()
+
+    # Missing Playwright browser in /retry or /submit returns clean 200 status instead of 500
+    monkeypatch.setattr("app.api.routes.applications.PlaywrightBrowserAdapter", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("Chromium not installed")))
+    retry_res = client.post(f"/api/applications/{app_id}/retry", headers=headers)
+    assert retry_res.status_code == 200
+    assert retry_res.json()["status"] == "confirmation_pending"
+    assert retry_res.json()["requires_manual_intervention"] is True
+    assert "Browser automation unavailable" in retry_res.json()["last_error"]
+
+    # Manual mark-submitted transitions cleanly to submitted
+    mark_res = client.post(f"/api/applications/{app_id}/mark-submitted", headers=headers, json={"confirmation_reference": "MANUAL-777"})
+    assert mark_res.status_code == 200
+    assert mark_res.json()["status"] == "submitted"
+    assert mark_res.json()["confirmation_reference"] == "MANUAL-777"

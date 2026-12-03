@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 import threading
 from typing import Any
+from urllib.parse import urljoin
 from uuid import uuid4
 
 from bs4 import BeautifulSoup
@@ -263,15 +264,12 @@ class PlaywrightBrowserAdapter(BrowserAdapter):
             return placeholder.strip()
         return name
 
-    def detect_form(self, url: str) -> FormDetection:
-        self.logs.append(f"Navigating to application URL: {url}")
-        self.page.goto(url, wait_until="domcontentloaded")
+    def _extract_fields_from_page(self) -> tuple[str | None, list[FormField]]:
         html = self.page.content() if hasattr(self.page, "content") else ""
         body = self.page.locator("body").inner_text()
         manual_reason = detect_manual_gate_from_html(html, body)
         if manual_reason:
-            self.logs.append(f"Paused: {manual_reason}")
-            return FormDetection([], True, manual_reason, form_found=False, logs=list(self.logs))
+            return manual_reason, []
 
         soup = BeautifulSoup(html or "", "html.parser")
         fields: list[FormField] = []
@@ -303,6 +301,47 @@ class PlaywrightBrowserAdapter(BrowserAdapter):
                 if select_node:
                     options = [opt.get_text(" ", strip=True) for opt in select_node.find_all("option") if opt.get_text(strip=True)]
             fields.append(FormField(name=name, label=label, field_type=field_type, required=required, selector=selector, options=options))
+        return None, fields
+
+    def _find_apply_link(self, base_url: str) -> str | None:
+        html = self.page.content() if hasattr(self.page, "content") else ""
+        soup = BeautifulSoup(html or "", "html.parser")
+        for anchor in soup.select("a[href]"):
+            href = (anchor.get("href") or "").strip()
+            if not href or href.startswith(("#", "mailto:", "javascript:", "tel:")):
+                continue
+            text = anchor.get_text(" ", strip=True).lower()
+            if "apply" in text or "apply" in href.lower():
+                return urljoin(base_url, href)
+        return None
+
+    def detect_form(self, url: str) -> FormDetection:
+        self.logs.append(f"Navigating to application URL: {url}")
+        self.page.goto(url, wait_until="domcontentloaded")
+        if hasattr(self.page, "wait_for_load_state"):
+            try:
+                self.page.wait_for_load_state("networkidle", timeout=2500)
+            except Exception:
+                pass
+        manual_reason, fields = self._extract_fields_from_page()
+        if manual_reason:
+            self.logs.append(f"Paused: {manual_reason}")
+            return FormDetection([], True, manual_reason, form_found=False, logs=list(self.logs))
+
+        if not fields and hasattr(self.page, "url"):
+            follow_url = self._find_apply_link(getattr(self.page, "url", url) or url)
+            if follow_url and follow_url != url:
+                self.logs.append(f"Following apply link: {follow_url}")
+                self.page.goto(follow_url, wait_until="domcontentloaded")
+                if hasattr(self.page, "wait_for_load_state"):
+                    try:
+                        self.page.wait_for_load_state("networkidle", timeout=2500)
+                    except Exception:
+                        pass
+                manual_reason, fields = self._extract_fields_from_page()
+                if manual_reason:
+                    self.logs.append(f"Paused: {manual_reason}")
+                    return FormDetection([], True, manual_reason, form_found=False, logs=list(self.logs))
 
         if not fields:
             reason = "No fillable application form detected"

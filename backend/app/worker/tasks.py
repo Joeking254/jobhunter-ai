@@ -15,7 +15,7 @@ from app.db.session import SessionLocal
 from app.models.models import Application, BotRun, JobMatch, Opportunity, User, UserSettings
 from app.services.ai.matching import match_opportunity
 from app.services.application.automation import PlaywrightBrowserAdapter, extract_confirmation_reference
-from app.services.application.engine import run_automatic_submissions
+from app.services.application.engine import prepare_matched_applications, run_automatic_submissions
 from app.services.discovery.runner import expire_stale_opportunities, run_all_sources
 from app.services.notifications.service import (
     notify_application_outcome,
@@ -165,12 +165,16 @@ def discover_opportunities(self, manual: bool = False) -> dict[str, int]:
             config = get_or_create_bot_config(db)
             config.last_discovery_at = _utcnow()
             db.commit()
-            # Immediately trigger / run analysis after discovery
+            # Immediately trigger / run analysis and prepare eligible applications after discovery
             analyzed = _run_analysis_for_all_users(db)
+            prep = prepare_matched_applications(db)
             return {
                 "sources_run": len(histories),
                 "created": sum(h.created_count for h in histories),
                 "analyzed": analyzed,
+                "prepared": prep["prepared"],
+                "ready_to_submit": prep["ready_to_submit"],
+                "pending_approval": prep["pending_approval"],
             }
 
         status, result = execute_tracked_task(
@@ -218,6 +222,7 @@ def analyze_opportunities(self, user_id: str) -> int:
             opportunities = db.scalars(select(Opportunity).where(Opportunity.expired_at.is_(None))).all()
             for opportunity in opportunities:
                 match_opportunity(db, user, opportunity)
+            prepare_matched_applications(db, user=user)
             return len(opportunities)
 
         _status, result = execute_tracked_task(
@@ -243,12 +248,17 @@ def analyze_opportunities(self, user_id: str) -> int:
 )
 def analyze_all_users(self) -> int:
     with SessionLocal() as db:
+        def _work() -> int:
+            count = _run_analysis_for_all_users(db)
+            prepare_matched_applications(db)
+            return count
+
         _status, result = execute_tracked_task(
             db,
             "analyze_all_users",
             "analysis",
             "analyze_all_users",
-            lambda: _run_analysis_for_all_users(db),
+            _work,
             task_id=getattr(self.request, "id", None),
             attempt=int(getattr(self.request, "retries", 0)) + 1,
         )
@@ -268,6 +278,8 @@ def process_automatic_applications(self) -> int:
     with SessionLocal() as db:
         def _work() -> int:
             config = get_or_create_bot_config(db)
+            if not config.bot_paused:
+                prepare_matched_applications(db)
             if config.auto_apply_paused:
                 return 0
             processed = run_automatic_submissions(

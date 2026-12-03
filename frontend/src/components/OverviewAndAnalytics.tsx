@@ -97,7 +97,15 @@ export function OverviewPage({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => void api.startManualSearch().then((r) => onNotify(`Search complete: ${r.created ?? 0} new, ${r.matched ?? 0} matched`))}
+                onClick={() =>
+                  void api.startManualSearch().then((r) => {
+                    if (r.warning) {
+                      onNotify(r.warning, true);
+                    } else {
+                      onNotify(`Search complete: ${r.created ?? 0} new, ${r.matched ?? 0} matched, ${r.prepared ?? 0} prepared`);
+                    }
+                  })
+                }
               >
                 <Search size={14} /> Manual Search
               </button>

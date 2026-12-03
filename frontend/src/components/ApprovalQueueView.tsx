@@ -77,7 +77,11 @@ export function ApprovalQueueView({
       await api.approveApplication(selected.id);
       if (andSubmit) {
         const res = await api.submitApplication(selected.id);
-        onNotify(`Application ${res.status}${res.confirmation_reference ? ` (${res.confirmation_reference})` : ''}`);
+        if (res.status === 'failed' || res.requires_manual_intervention) {
+          onNotify(res.last_error || `Application ${res.status}`, true);
+        } else {
+          onNotify(`Application ${res.status}${res.confirmation_reference ? ` (${res.confirmation_reference})` : ''}`);
+        }
       } else {
         onNotify(`Approved application for ${selected.title}`);
       }

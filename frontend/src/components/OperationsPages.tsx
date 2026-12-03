@@ -40,7 +40,11 @@ export function DiscoveryPage({
     setRunning(true);
     try {
       const res = await api.triggerDiscovery(selectedSource || null, runMatching);
-      onNotify(`Discovery finished: ${res.created} new, ${res.updated} updated, ${res.matched} matched`);
+      if (res.warning) {
+        onNotify(res.warning, true);
+      } else {
+        onNotify(`Discovery finished: ${res.created} new, ${res.updated} updated, ${res.matched} matched${res.prepared ? `, ${res.prepared} prepared` : ''}`);
+      }
       await load();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Discovery run failed', true);
@@ -51,6 +55,11 @@ export function DiscoveryPage({
 
   return (
     <div className="stack-lg">
+      {sources.length === 0 && (
+        <div className="alert alert-warning">
+          <span>No job sources configured yet. Go to <strong>Job Source Management</strong> to add a source or load default public sources.</span>
+        </div>
+      )}
       <section className="card">
         <h3>Run Opportunity Discovery</h3>
         <p className="muted">Fetch openings from authorized job sources and optionally score matches against your career profile.</p>
@@ -92,6 +101,7 @@ export function DiscoveryPage({
                   <th>Fetched</th>
                   <th>Created</th>
                   <th>Updated</th>
+                  <th>Details</th>
                   <th>Started</th>
                 </tr>
               </thead>
@@ -103,6 +113,7 @@ export function DiscoveryPage({
                     <td>{row.fetched_count}</td>
                     <td>{row.created_count}</td>
                     <td>{row.updated_count}</td>
+                    <td className="small muted">{row.error_message || '—'}</td>
                     <td>{new Date(row.started_at).toLocaleString()}</td>
                   </tr>
                 ))}
@@ -147,10 +158,44 @@ export function ApplicationHistoryPage({ onNotify }: { onNotify: (msg: string, i
     setBusyId(id);
     try {
       const res = await api.submitApplication(id);
-      onNotify(`Submission result: ${res.status}${res.confirmation_reference ? ` (${res.confirmation_reference})` : ''}`);
+      if (res.status === 'failed' || res.requires_manual_intervention) {
+        onNotify(res.last_error || `Submission status: ${res.status}`, true);
+      } else {
+        onNotify(`Submission result: ${res.status}${res.confirmation_reference ? ` (${res.confirmation_reference})` : ''}`);
+      }
       await load();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Submission failed', true);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRetry(id: string) {
+    setBusyId(id);
+    try {
+      const res = await api.retryApplication(id);
+      if (res.status === 'failed' || res.requires_manual_intervention) {
+        onNotify(res.last_error || `Retry status: ${res.status}`, true);
+      } else {
+        onNotify(`Submission result: ${res.status}${res.confirmation_reference ? ` (${res.confirmation_reference})` : ''}`);
+      }
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Retry failed', true);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleMarkSubmitted(id: string) {
+    setBusyId(id);
+    try {
+      await api.markApplicationSubmitted(id);
+      onNotify('Application marked as submitted');
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Update failed', true);
     } finally {
       setBusyId(null);
     }
@@ -236,6 +281,21 @@ export function ApplicationHistoryPage({ onNotify }: { onNotify: (msg: string, i
                         {(app.status === 'approved' || app.status === 'ready_to_submit') && (
                           <button type="button" className="btn btn-primary btn-sm" disabled={busyId === app.id} onClick={() => void handleSubmit(app.id)}>
                             <Send size={13} /> Submit
+                          </button>
+                        )}
+                        {(app.status === 'failed' || app.status === 'confirmation_pending') && (
+                          <button type="button" className="btn btn-primary btn-sm" disabled={busyId === app.id} onClick={() => void handleRetry(app.id)}>
+                            <RefreshCw size={13} /> Retry
+                          </button>
+                        )}
+                        {app.application_url && (
+                          <a href={app.application_url} target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm">
+                            Open URL
+                          </a>
+                        )}
+                        {['pending_approval', 'approved', 'ready_to_submit', 'confirmation_pending', 'failed'].includes(app.status) && (
+                          <button type="button" className="btn btn-success btn-sm" disabled={busyId === app.id} onClick={() => void handleMarkSubmitted(app.id)}>
+                            <Check size={13} /> Mark Submitted
                           </button>
                         )}
                         {app.status !== 'withdrawn' && (

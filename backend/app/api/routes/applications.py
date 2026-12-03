@@ -27,6 +27,7 @@ from app.services.application.engine import (
     _latest_generated_doc,
     _record_audit,
     count_application_statuses,
+    mark_application_submitted_manually,
     now,
     preflight,
     prepare_application,
@@ -45,6 +46,10 @@ class PrepareRequest(BaseModel):
 
 class RejectRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
+
+
+class MarkSubmittedRequest(BaseModel):
+    confirmation_reference: str | None = Field(default=None, max_length=255)
 
 
 class EditApplicationRequest(BaseModel):
@@ -358,15 +363,29 @@ def withdraw(application_id: str, user: User = Depends(get_current_user), _csrf=
     return {"status": application.status}
 
 
-@router.post("/{application_id}/submit")
-def submit(application_id: str, user: User = Depends(get_current_user), _csrf=Depends(require_csrf), db: Session = Depends(get_db)) -> dict:
-    application = _owned(application_id, user, db)
+def _run_submit_with_browser(db: Session, user: User, application: Application) -> dict:
     adapter = None
     try:
         adapter = PlaywrightBrowserAdapter(Path(settings.document_storage_dir) / user.id / "audit")
         application = submit_application(db, application, adapter)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        if application.status not in {"approved", "ready_to_submit"}:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        application.status = "confirmation_pending"
+        application.requires_manual_intervention = True
+        application.last_error = (
+            f"Browser automation unavailable ({exc}). Open the job URL to apply manually, then click Mark Submitted."
+        )[:2000]
+        _record_audit(
+            db,
+            user.id,
+            "application_browser_unavailable",
+            application.id,
+            {"error": str(exc)},
+        )
+        db.commit()
     finally:
         if adapter and hasattr(adapter, "close"):
             adapter.close()
@@ -376,6 +395,47 @@ def submit(application_id: str, user: User = Depends(get_current_user), _csrf=De
         "confirmation_reference": application.confirmation_reference,
         "last_error": application.last_error,
         "requires_manual_intervention": application.requires_manual_intervention,
+    }
+
+
+@router.post("/{application_id}/submit")
+def submit(application_id: str, user: User = Depends(get_current_user), _csrf=Depends(require_csrf), db: Session = Depends(get_db)) -> dict:
+    application = _owned(application_id, user, db)
+    return _run_submit_with_browser(db, user, application)
+
+
+@router.post("/{application_id}/retry")
+def retry_submission(application_id: str, user: User = Depends(get_current_user), _csrf=Depends(require_csrf), db: Session = Depends(get_db)) -> dict:
+    application = _owned(application_id, user, db)
+    if application.status not in {"failed", "confirmation_pending", "approved", "ready_to_submit"}:
+        raise HTTPException(status_code=409, detail=f"Cannot retry application in status '{application.status}'")
+    if application.status in {"failed", "confirmation_pending"}:
+        application.status = "approved"
+        application.requires_manual_intervention = False
+        db.commit()
+    return _run_submit_with_browser(db, user, application)
+
+
+@router.post("/{application_id}/mark-submitted")
+def mark_submitted(
+    application_id: str,
+    payload: MarkSubmittedRequest | None = None,
+    user: User = Depends(get_current_user),
+    _csrf=Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> dict:
+    application = _owned(application_id, user, db)
+    if application.status in {"rejected", "withdrawn", "expired"}:
+        raise HTTPException(status_code=409, detail=f"Cannot mark '{application.status}' application as submitted")
+    updated = mark_application_submitted_manually(
+        db,
+        application,
+        payload.confirmation_reference if payload else None,
+    )
+    return {
+        "id": updated.id,
+        "status": updated.status,
+        "confirmation_reference": updated.confirmation_reference,
     }
 
 

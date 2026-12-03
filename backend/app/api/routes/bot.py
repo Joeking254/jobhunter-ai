@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db, require_csrf
 from app.models.models import BotConfig, BotRun, Opportunity, User
 from app.services.ai.matching import match_opportunity
+from app.services.application.engine import prepare_matched_applications
 from app.services.discovery.runner import run_all_sources
 from app.worker.control import get_or_create_bot_config, get_worker_health_and_queues
 
@@ -123,7 +124,7 @@ def start_manual_search(
         return {"queued": True, "task_id": task.id}
 
     from app.worker.tasks import execute_tracked_task
-    def _run() -> dict[str, int]:
+    def _run() -> dict[str, Any]:
         histories = run_all_sources(db)
         cfg = get_or_create_bot_config(db)
         from datetime import datetime, timezone
@@ -133,10 +134,18 @@ def start_manual_search(
         for opp in db.scalars(select(Opportunity).where(Opportunity.expired_at.is_(None))):
             match_opportunity(db, user, opp)
             matched += 1
+        prep = prepare_matched_applications(db, user=user)
+        warning = (
+            "No active job sources configured. Add or load default sources in Job Source Management."
+            if len(histories) == 0
+            else None
+        )
         return {
             "runs": len(histories),
             "created": sum(h.created_count for h in histories),
             "matched": matched,
+            "prepared": prep["prepared"],
+            "warning": warning,
         }
 
     status, result = execute_tracked_task(

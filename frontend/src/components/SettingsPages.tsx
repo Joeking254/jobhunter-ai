@@ -33,6 +33,10 @@ export function SourcesPage({
       if (connectorType === 'rss') config.feed_url = feedUrl || baseUrl;
       if (connectorType === 'greenhouse') config.board_token = feedUrl || name.toLowerCase().replace(/\s+/g, '');
       if (connectorType === 'lever') config.site = feedUrl || name.toLowerCase().replace(/\s+/g, '');
+      if (connectorType === 'authorized_career_page') {
+        config.authorized = true;
+        config.url = feedUrl || baseUrl;
+      }
       await api.createSource({ name, base_url: baseUrl, connector_type: connectorType, config });
       setName('');
       setBaseUrl('');
@@ -41,6 +45,30 @@ export function SourcesPage({
       await onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to create source', true);
+    }
+  }
+
+  async function handleSeedDefaults() {
+    try {
+      const res = await api.seedDefaultSources();
+      onNotify(res.created > 0 ? `Added ${res.created} default public source(s)` : 'Default public sources are already configured');
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to load default sources', true);
+    }
+  }
+
+  async function handleRunSource(id: string) {
+    try {
+      const r = await api.runSource(id);
+      if (r.status === 'failed') {
+        onNotify(r.error_message || 'Source run failed', true);
+      } else {
+        onNotify(`Fetched ${r.fetched_count}, created ${r.created_count}`);
+      }
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to run source', true);
     }
   }
 
@@ -75,9 +103,14 @@ export function SourcesPage({
       </section>
 
       <section className="card">
-        <h3>Configured Job Sources ({sources.length})</h3>
+        <div className="card-header">
+          <h3>Configured Job Sources ({sources.length})</h3>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleSeedDefaults()}>
+            <Plus size={14} /> Load Default Public Sources
+          </button>
+        </div>
         {sources.length === 0 ? (
-          <div className="empty-state">No job sources configured yet.</div>
+          <div className="empty-state">No job sources configured yet. Click "Load Default Public Sources" or add one above to start discovering jobs.</div>
         ) : (
           <div className="table-wrap">
             <table className="data-table">
@@ -100,7 +133,16 @@ export function SourcesPage({
                     </td>
                     <td><code>{s.connector_type}</code></td>
                     <td>{s.reliability_score}%</td>
-                    <td><span className={`pill ${s.automation_permitted ? 'pill-success' : 'pill-neutral'}`}>{s.automation_permitted ? 'Permitted' : 'Manual only'}</span></td>
+                    <td>
+                      <button
+                        type="button"
+                        className={`pill ${s.automation_permitted ? 'pill-success' : 'pill-neutral'}`}
+                        onClick={() => void api.toggleSourceAutomation(s.id).then(() => onRefresh())}
+                        title="Toggle automated submission permission"
+                      >
+                        {s.automation_permitted ? 'Permitted' : 'Manual only'}
+                      </button>
+                    </td>
                     <td><span className={`pill ${s.is_active ? 'pill-success' : 'pill-neutral'}`}>{s.is_active ? 'Active' : 'Paused'}</span></td>
                     <td>
                       <div className="actions-cell">
@@ -110,9 +152,17 @@ export function SourcesPage({
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
-                          onClick={() => void api.runSource(s.id).then((r) => onNotify(`Fetched ${r.fetched_count}, created ${r.created_count}`))}
+                          onClick={() => void handleRunSource(s.id)}
                         >
                           <Play size={13} /> Run
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          aria-label={`Delete ${s.name}`}
+                          onClick={() => void api.deleteSource(s.id).then(() => { onNotify('Source removed'); return onRefresh(); })}
+                        >
+                          <Trash2 size={13} />
                         </button>
                       </div>
                     </td>
@@ -343,7 +393,16 @@ export function AIConfigPage({ onNotify }: { onNotify: (msg: string, isError?: b
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => void api.startManualSearch().then((r) => { onNotify(`Manual search: ${r.created ?? 0} new, ${r.matched ?? 0} matched`); void loadAll(); })}
+                onClick={() =>
+                  void api.startManualSearch().then((r) => {
+                    if (r.warning) {
+                      onNotify(r.warning, true);
+                    } else {
+                      onNotify(`Manual search: ${r.created ?? 0} new, ${r.matched ?? 0} matched, ${r.prepared ?? 0} prepared`);
+                    }
+                    void loadAll();
+                  })
+                }
               >
                 <Search size={14} /> Start Manual Search
               </button>

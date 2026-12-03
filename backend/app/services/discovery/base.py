@@ -79,9 +79,18 @@ class BaseConnector(ABC):
         raise RuntimeError(f"Source request failed: {url}") from last_error
 
     def _get_text(self, url: str) -> str:
-        response = self.client.get(url, headers={"User-Agent": "JOBHUNTER-AI opportunity discovery"})
-        response.raise_for_status()
-        return response.text
+        last_error: Exception | None = None
+        for attempt in range(settings.discovery_max_retries):
+            try:
+                response = self.client.get(url, headers={"User-Agent": "JOBHUNTER-AI opportunity discovery"})
+                response.raise_for_status()
+                return response.text
+            except httpx.HTTPError as exc:
+                last_error = exc
+                if attempt + 1 < settings.discovery_max_retries:
+                    import time
+                    time.sleep(settings.discovery_rate_limit_seconds * (attempt + 1))
+        raise RuntimeError(f"Source request failed: {url}") from last_error
 
 
 def matches_query(item: NormalizedOpportunity, query: DiscoveryQuery) -> bool:

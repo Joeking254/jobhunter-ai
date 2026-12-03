@@ -353,7 +353,7 @@ export const api = {
 
   listOpportunities: (params: URLSearchParams) => apiRequest<OpportunitiesResponse>(`/opportunities?${params.toString()}`),
   triggerDiscovery: (source_id?: string | null, run_matching = true) =>
-    apiRequest<{ runs: number; fetched: number; created: number; updated: number; matched: number }>('/opportunities/discover', {
+    apiRequest<{ runs: number; fetched: number; created: number; updated: number; matched: number; prepared?: number; warning?: string | null }>('/opportunities/discover', {
       method: 'POST',
       body: JSON.stringify({ source_id: source_id || null, run_matching }),
     }),
@@ -374,7 +374,13 @@ export const api = {
     apiRequest<ApplicationReviewItem>(`/applications/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   approveApplication: (id: string) => apiRequest<{ status: string }>(`/applications/${id}/approve`, { method: 'POST' }),
   rejectApplication: (id: string, reason: string) => apiRequest<{ status: string }>(`/applications/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
-  submitApplication: (id: string) => apiRequest<{ id: string; status: string; confirmation_reference: string | null; last_error: string | null }>(`/applications/${id}/submit`, { method: 'POST' }),
+  submitApplication: (id: string) => apiRequest<{ id: string; status: string; confirmation_reference: string | null; last_error: string | null; requires_manual_intervention?: boolean }>(`/applications/${id}/submit`, { method: 'POST' }),
+  retryApplication: (id: string) => apiRequest<{ id: string; status: string; confirmation_reference: string | null; last_error: string | null; requires_manual_intervention?: boolean }>(`/applications/${id}/retry`, { method: 'POST' }),
+  markApplicationSubmitted: (id: string, confirmation_reference?: string) =>
+    apiRequest<{ id: string; status: string; confirmation_reference: string | null }>(`/applications/${id}/mark-submitted`, {
+      method: 'POST',
+      body: JSON.stringify({ confirmation_reference: confirmation_reference || null }),
+    }),
   withdrawApplication: (id: string) => apiRequest<{ status: string }>(`/applications/${id}/withdraw`, { method: 'POST' }),
 
   listInterviews: () => apiRequest<InterviewItem[]>('/interviews'),
@@ -400,10 +406,13 @@ export const api = {
   confirmProfileFact: (id: string) => apiRequest<{ status: string }>(`/profile/facts/${id}/confirm`, { method: 'POST' }),
 
   listSources: () => apiRequest<JobSourceItem[]>('/sources'),
+  seedDefaultSources: () => apiRequest<{ created: number; sources: JobSourceItem[] }>('/sources/seed-defaults', { method: 'POST' }),
   createSource: (payload: { name: string; base_url: string; connector_type: string; config: Record<string, unknown> }) =>
     apiRequest<{ id: string }>('/sources', { method: 'POST', body: JSON.stringify(payload) }),
   toggleSource: (id: string) => apiRequest<{ is_active: boolean }>(`/sources/${id}/toggle`, { method: 'POST' }),
-  runSource: (id: string) => apiRequest<{ status: string; fetched_count: number; created_count: number }>(`/sources/${id}/run`, { method: 'POST' }),
+  toggleSourceAutomation: (id: string) => apiRequest<{ automation_permitted: boolean }>(`/sources/${id}/toggle-automation`, { method: 'POST' }),
+  deleteSource: (id: string) => apiRequest<{ status: string }>(`/sources/${id}`, { method: 'DELETE' }),
+  runSource: (id: string) => apiRequest<{ status: string; fetched_count: number; created_count: number; updated_count?: number; error_message?: string | null }>(`/sources/${id}/run`, { method: 'POST' }),
 
   listSavedSearches: () => apiRequest<SavedSearchItem[]>('/saved-searches'),
   createSavedSearch: (payload: { name: string; query: string; filters: Record<string, unknown>; is_active: boolean }) =>
@@ -427,5 +436,5 @@ export const api = {
   resumeAutoApply: () => apiRequest<BotStatusData['config']>('/bot/auto-apply/resume', { method: 'POST' }),
   updateBotConfig: (payload: { search_frequency_minutes?: number; match_strong_threshold?: number; match_approval_threshold?: number }) =>
     apiRequest<BotStatusData['config']>('/bot/config', { method: 'PUT', body: JSON.stringify(payload) }),
-  startManualSearch: () => apiRequest<{ status?: string; runs?: number; created?: number; matched?: number }>('/bot/search-now', { method: 'POST' }),
+  startManualSearch: () => apiRequest<{ status?: string; runs?: number; created?: number; matched?: number; prepared?: number; warning?: string | null }>('/bot/search-now', { method: 'POST' }),
 };
